@@ -24,15 +24,9 @@ const BUCKET = "content-images";
 const DAILY_BROWSER_MS = 540_000;
 const ALL_SITES = ["bluluma", "sonykun", "swiftlift", "swiftsite", "shinya"];
 
-// Workers that are apps/tools or Sony's own brand sites, not client portfolio pieces.
-const SKIP: Record<string, string> = {
-  "bluluma-content-hub": "CMS 本身", "bluluma-hq": "HQ 後台", "bluluma-realtor-cms": "Realtor CMS 後台",
-  "bluluma-studio": "BluLuma Studio 工具", "partner-studio": "Partner 工具", "nightclerk": "NightClerk 產品站",
-  "toyscope-admin": "ToyScope 後台", "toyscope-collector-hub": "ToyScope app", "kchen-timecard": "打卡 app",
-  "agentaide": "app", "agent-assistant": "app", "audit-swiftlift": "工具", "ai-readiness-score": "問卷漏斗",
-  "designpreview-home": "designpreview.dev 首頁", "swiftlift": "自己公司網站", "swiftsite": "自己公司網站",
-  "sonykundesign": "自己公司網站", "shinya-ai": "欣耀公司網站", "giftcard-deals": "禮卡 app",
-};
+// Sony (Nov 30 2026): nothing is skipped — every Worker (client sites, previews, his own
+// sites and apps) goes into the CMS as a Draft; he decides later what to show.
+const SKIP: Record<string, string> = {};
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
