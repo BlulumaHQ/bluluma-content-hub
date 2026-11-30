@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -33,7 +33,6 @@ export const Route = createFileRoute("/_cms/portfolio/$id")({
 function EditPortfolioPage() {
   const { id } = Route.useParams();
   const { selectedClient } = useClientContext();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const { data: item, isLoading, error } = useQuery({
@@ -70,8 +69,11 @@ function EditPortfolioPage() {
     await updatePortfolio(id, selectedClient.id, data, dynamic, { preserveFeaturedImage: true, preserveClientName: true });
     await queryClient.invalidateQueries({ queryKey: ["portfolio"] });
     await queryClient.invalidateQueries({ queryKey: ["portfolio-item", id] });
-    toast.success("Portfolio updated successfully");
-    navigate({ to: "/portfolio" });
+    toast.success(
+      data.status === item?.status
+        ? "Changes saved"
+        : data.status === "published" ? "Published" : "Unpublished — moved to Inbox",
+    );
   };
 
 
@@ -107,11 +109,10 @@ function EditPortfolioPage() {
       <p className="mt-1 text-sm text-muted-foreground">{item.title}</p>
 
       <div className="mt-6">
-        <PortfolioForm client={selectedClient} initialData={item} onSave={handleSave} hideFeaturedImage />
-      </div>
+        <PortfolioForm client={selectedClient} initialData={item} onSave={handleSave} hideFeaturedImage stickyActions>
 
       {/* Featured image + project gallery: same media_assets records the importer writes */}
-      <div className="mt-6 max-w-3xl space-y-3">
+      <div className="mt-6 space-y-3">
         <div>
           <h2 className="text-sm font-semibold text-foreground">Project Images</h2>
           <p className="text-xs text-muted-foreground">
@@ -128,11 +129,13 @@ function EditPortfolioPage() {
       </div>
 
       {/* Category + tag assignment */}
-      <div className="mt-6 max-w-3xl"><PortfolioScreenshots contentId={item.id} clientId={selectedClient.id} /></div>
-      <div className="mt-6 max-w-3xl">
+      <div className="mt-6"><PortfolioScreenshots contentId={item.id} clientId={selectedClient.id} /></div>
+      <div className="mt-6">
         <CategoryTagPanel contentId={item.id} clientId={selectedClient.id} />
       </div>
 
+        </PortfolioForm>
+      </div>
     </div>
   );
 }

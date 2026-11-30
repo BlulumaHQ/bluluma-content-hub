@@ -1,8 +1,8 @@
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useId } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useBlocker } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { Upload, X, Loader2, ChevronDown, Plus } from "lucide-react";
+import { Upload, X, Loader2, ChevronDown, Plus, Save, Eye, EyeOff } from "lucide-react";
 
 import { supabase } from "@/lib/supabase";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -60,6 +60,13 @@ interface PortfolioFormProps {
   /** Hide the legacy single featured-image uploader when the page also renders
    * GalleryManager (which owns Featured Image + Gallery together). */
   hideFeaturedImage?: boolean;
+  /** Edit page: pin a Save / Publish bar to the top of the scroll area and
+   * warn before leaving with unsaved changes. */
+  stickyActions?: boolean;
+  /** Extra editor panels (gallery, screenshots, categories) rendered below the
+   * form, still under the pinned bar. */
+  children?: React.ReactNode;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 function Section({
@@ -96,7 +103,9 @@ function Section({
   );
 }
 
-export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeaturedImage }: PortfolioFormProps) {
+export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeaturedImage, stickyActions, children, onDirtyChange }: PortfolioFormProps) {
+  const formId = useId();
+  const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -130,11 +139,13 @@ export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeatu
     );
   }, [definitions, initialData?.portfolio_details]);
 
-  const setDynamic = (section: string, fieldKey: string, draft: DynamicFieldDraft) =>
+  const setDynamic = (section: string, fieldKey: string, draft: DynamicFieldDraft) => {
+    setDirty(true);
     setDynamicState((prev) => ({
       ...prev,
       [section]: { ...(prev[section] ?? {}), [fieldKey]: draft },
     }));
+  };
 
   /** Legacy columns owned by dynamic definitions — their duplicate hard-coded
    * inputs are not rendered for migrated clients. */
@@ -161,6 +172,7 @@ export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeatu
   );
 
   const set = <K extends keyof PortfolioFormData>(field: K, value: PortfolioFormData[K]) => {
+    setDirty(true);
     setForm((prev) => ({ ...prev, [field]: value }));
     if (errors[field as string]) {
       setErrors((prev) => {
@@ -257,15 +269,15 @@ export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeatu
     return Object.keys(next).length === 0;
   };
 
-  const onSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (data: PortfolioFormData) => {
     if (!validate()) {
       toast.error("Please fill in the required fields");
       return;
     }
     setIsSubmitting(true);
     try {
-      await onSave(form, { definitions: definitions ?? [], values: dynamicState });
+      await onSave(data, { definitions: definitions ?? [], values: dynamicState });
+      setDirty(false);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save");
     } finally {
@@ -273,8 +285,59 @@ export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeatu
     }
   };
 
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submit(form);
+  };
+
+  const isPublished = form.status === "published";
+  const togglePublish = () => {
+    const next = { ...form, status: (isPublished ? "draft" : "published") as PortfolioFormData["status"] };
+    setForm(next);
+    void submit(next);
+  };
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!stickyActions || !dirty) return;
+    const handler = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handler);
+    return () => window.removeEventListener("beforeunload", handler);
+  }, [stickyActions, dirty]);
+
+  useBlocker({
+    shouldBlockFn: () => {
+      if (!stickyActions || !dirty || isSubmitting) return false;
+      return !window.confirm("You have unsaved changes. Leave without saving?");
+    },
+  });
+
   return (
-    <form onSubmit={onSubmit} className="max-w-3xl space-y-4">
+    <div className="max-w-3xl space-y-4">
+      {stickyActions && (
+        <div className="sticky top-0 z-20 -mx-6 flex flex-wrap items-center gap-2 border-b bg-background/95 px-6 py-3 backdrop-blur md:mx-0 md:rounded-lg md:border md:px-4">
+          <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${isPublished ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300" : "bg-muted text-muted-foreground"}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${isPublished ? "bg-green-600" : "bg-muted-foreground"}`} />
+            {isPublished ? "Published" : form.status === "archived" ? "Archived" : "Draft"}
+          </span>
+          {dirty && <span className="text-xs text-amber-600">Unsaved changes</span>}
+          <div className="ml-auto flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={isSubmitting || uploading} onClick={togglePublish}>
+              {isPublished ? <EyeOff className="mr-1.5 h-4 w-4" /> : <Eye className="mr-1.5 h-4 w-4" />}
+              {isPublished ? "Unpublish" : "Publish"}
+            </Button>
+            <Button type="submit" form={formId} size="sm" disabled={isSubmitting || uploading || !dirty}>
+              {isSubmitting ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Save className="mr-1.5 h-4 w-4" />}
+              Save Changes
+            </Button>
+          </div>
+        </div>
+      )}
+    <form id={formId} onSubmit={onSubmit} className="space-y-4">
       {/* 1. Basic info */}
       <Section title="1. Basic Information" defaultOpen>
         <fieldset className="space-y-2">
@@ -575,5 +638,7 @@ export function PortfolioForm({ client, initialData, onSave, onCancel, hideFeatu
         )}
       </div>
     </form>
+      {children}
+    </div>
   );
 }

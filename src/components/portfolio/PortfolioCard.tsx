@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ExternalLink, Pencil, Trash2, Check, Star } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ExternalLink, Pencil, Trash2, Check, Star, EyeOff } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 
@@ -21,7 +21,7 @@ import { PortfolioForm } from "@/components/portfolio/PortfolioForm";
 import { GalleryManager } from "@/components/portfolio/GalleryManager";
 import { PortfolioScreenshots } from "@/components/portfolio/PortfolioScreenshots";
 import { PORTFOLIO_WEBSITES } from "@/lib/portfolio-editor";
-import { publishWithDefaultSite, bulkSetShowOn, bulkSetFeaturedOn } from "@/lib/portfolio-screenshots";
+import { publishWithDefaultSite, bulkSetShowOn, bulkSetFeaturedOn, bulkSetStatus } from "@/lib/portfolio-screenshots";
 import { toggleSelection } from "@/lib/portfolio-editor";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -47,6 +47,17 @@ export function PortfolioCard({ item, client, onDelete, onEdited, selected, onTo
     onEdited();
     void queryClient.invalidateQueries({ queryKey: ["portfolio-item", item.id] });
   }, onError: (err) => toast.error(err instanceof Error ? err.message : "Could not publish") });
+  const unpublish = useMutation({ mutationFn: () => bulkSetStatus([item.id], client.id, "draft"), onSuccess: () => {
+    toast.success("Unpublished — moved to Inbox");
+    onEdited();
+    void queryClient.invalidateQueries({ queryKey: ["portfolio-item", item.id] });
+  }, onError: (err) => toast.error(err instanceof Error ? err.message : "Could not unpublish") });
+  const editDirty = useRef(false);
+  const onEditOpenChange = (open: boolean) => {
+    if (!open && editDirty.current && !window.confirm("You have unsaved changes. Close without saving?")) return;
+    if (!open) editDirty.current = false;
+    setEditOpen(open);
+  };
 
   const [showOn, setShowOn] = useState<string[]>(item.show_on ?? []);
   const [savingSite, setSavingSite] = useState(false);
@@ -89,8 +100,11 @@ export function PortfolioCard({ item, client, onDelete, onEdited, selected, onTo
   const handleSave = async (data: PortfolioFormData, dynamic: DynamicSaveInput) => {
     try {
       await updatePortfolio(item.id, client.id, data, dynamic, { preserveFeaturedImage: true, preserveClientName: true });
-      toast.success("Portfolio saved successfully");
-      setEditOpen(false);
+      toast.success(
+        data.status === item.status
+          ? "Changes saved"
+          : data.status === "published" ? "Published" : "Unpublished — moved to Inbox",
+      );
       onEdited();
       void queryClient.invalidateQueries({ queryKey: ["portfolio-item", item.id] });
     } catch (err) {
@@ -246,7 +260,8 @@ export function PortfolioCard({ item, client, onDelete, onEdited, selected, onTo
 
           <div className="ml-auto flex items-center gap-1">
             {item.status === "draft" && <Button size="sm" disabled={publish.isPending} onClick={() => publish.mutate()}><Check />{publish.isPending ? "Publishing…" : "Publish"}</Button>}
-            <Dialog open={editOpen} onOpenChange={setEditOpen}>
+            {item.status === "published" && <Button size="sm" variant="outline" disabled={unpublish.isPending} onClick={() => unpublish.mutate()}><EyeOff />{unpublish.isPending ? "Unpublishing…" : "Unpublish"}</Button>}
+            <Dialog open={editOpen} onOpenChange={onEditOpenChange}>
               <DialogTrigger asChild>
                 <Button
                   variant="ghost"
@@ -266,9 +281,11 @@ export function PortfolioCard({ item, client, onDelete, onEdited, selected, onTo
                   client={client}
                   initialData={item}
                   onSave={handleSave}
-                  onCancel={() => setEditOpen(false)}
+                  onCancel={() => onEditOpenChange(false)}
                   hideFeaturedImage
-                />
+                  stickyActions
+                  onDirtyChange={(d) => { editDirty.current = d; }}
+                >
                 {/* Project Images: featured + multi-image gallery (media_assets) */}
                 <div className="mt-6 space-y-3">
                   <div>
@@ -286,6 +303,7 @@ export function PortfolioCard({ item, client, onDelete, onEdited, selected, onTo
                   />
                 </div>
                 <PortfolioScreenshots contentId={item.id} clientId={client.id} />
+                </PortfolioForm>
               </DialogContent>
             </Dialog>
 

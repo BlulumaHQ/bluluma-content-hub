@@ -458,7 +458,7 @@ function PortfolioPage() {
         <div className="sticky top-0 z-30 mt-4 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3 shadow-md">
           <span className="mr-2 text-sm font-semibold">{selected.size} selected</span>
           <Button size="sm" disabled={bulkBusy} onClick={() => runBulk(() => bulkSetStatus(Array.from(selected), selectedClient.id, "published"))}><Check className="mr-1 h-4 w-4" />Publish</Button>
-          <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => runBulk(() => bulkSetStatus(Array.from(selected), selectedClient.id, "draft"))}><Inbox className="mr-1 h-4 w-4" />Move to Inbox</Button>
+          <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => runBulk(() => bulkSetStatus(Array.from(selected), selectedClient.id, "draft"))}><Inbox className="mr-1 h-4 w-4" />Unpublish</Button>
           <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => { setPendingFeatured((p) => setPendingFeaturedMany(p, items ?? [], selected, true)); setSelected(new Set()); }}><Star className="mr-1 h-4 w-4 fill-[var(--featured)] text-[var(--featured)]" />Mark featured</Button>
           <Button size="sm" variant="outline" disabled={bulkBusy} onClick={() => { setPendingFeatured((p) => setPendingFeaturedMany(p, items ?? [], selected, false)); setSelected(new Set()); }}><Star className="mr-1 h-4 w-4" />Remove featured</Button>
           <Popover open={siteOpen} onOpenChange={setSiteOpen}>
