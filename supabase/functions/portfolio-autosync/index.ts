@@ -68,9 +68,16 @@ async function cfJson(path: string) {
 let accountId: string | null = null;
 async function account() {
   if (!accountId) {
-    const accts = await cfJson("/accounts?per_page=5");
+    const accts = await cfJson("/accounts?per_page=50");
     if (!accts?.length) throw new Error("Cloudflare token sees no account");
-    accountId = accts[0].id;
+    // The token can see several accounts; use the one that actually has Workers.
+    let best: { id: string; n: number } | null = null;
+    for (const a of accts) {
+      const list = await cfJson(`/accounts/${a.id}/workers/scripts`).catch(() => []);
+      const n = list?.length ?? 0;
+      if (!best || n > best.n) best = { id: a.id, n };
+    }
+    accountId = best!.id;
   }
   return accountId!;
 }
@@ -177,7 +184,7 @@ async function browserOnce(endpoint: "screenshot" | "snapshot", url: string, wid
     screenshotOptions: { fullPage, type, quality: 82 },
   };
   const res = await cf(`/accounts/${acct}/browser-rendering/${endpoint}`, { method: "POST", body: JSON.stringify(body) });
-  const ms = Number(res.headers.get("x-browser-ms-used") ?? 0) || 8000;
+  const ms = Math.round(Number(res.headers.get("x-browser-ms-used") ?? 0)) || 8000;
   if (res.status === 429) { await track(ms, true); throw new Limited("Browser Run 今日額度用完"); }
   await track(ms);
   if (!res.ok) throw new Error(`Browser Run ${endpoint} ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -229,7 +236,7 @@ async function upload(base: string, shot: Shot) {
 
 // ---------- HTML reading ----------
 const decode = (s: string) => s.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'")
-  .replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  .replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/[▾▼▿⌄›»→↓]/g, " ").replace(/\s+/g, " ").trim();
 
 function siteTitle(html: string, fallback: string) {
   const t = decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
