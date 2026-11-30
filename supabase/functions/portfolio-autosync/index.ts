@@ -1,7 +1,8 @@
 // portfolio-autosync — Cloudflare Worker -> Bluluma CMS portfolio Draft (Inbox).
 // Sony (Nov 30 2026): every new site Worker becomes its own portfolio entry, saved as DRAFT only.
 // He publishes by hand. Each entry gets: desktop viewport, desktop full page, mobile full page,
-// and up to 3 inner pages (from the header nav). Company (show_on) comes from the footer credit.
+// and up to 3 inner pages (from the header nav). Company (show_on) comes from the footer credit;
+// industry categories come from the title + meta description (up to two).
 //
 // Auth: header x-nc-token (vault nc_ingest_token, used by pg_cron) OR Sony's signed-in JWT.
 // POST { action: "run" }    -> discover new Workers, then process one pending site (if budget left)
@@ -279,6 +280,42 @@ function detectBrand(html: string, label: string | null) {
   return { showOn: ALL_SITES, sure: false, why: "找不到 footer credit — 先勾全部網站，請確認" };
 }
 
+// Industry categories (CMS categories.slug). A site can match two; the
+// title + meta description decide, so body copy can't add noise.
+const CATEGORY_RULES: [string, RegExp][] = [
+  ["dental-healthcare", /dental|dentist|orthodont|clinic|medical|health ?care|physio|chiropract|acupunct|naturopath|pharma|optometr|therap|rmt\b/i],
+  ["realtor", /realtor|realty|real estate agent|rem?ax|exp realty|royal lepage|homes? for sale|mls/i],
+  ["real-estate-development-pre-sale", /pre-?sale|presale|condo development|townhomes? development|new development/i],
+  ["restaurant-food-beverage", /restaurant|sushi|ramen|cafe|caf\u00e9|coffee|\btea\b|bakery|bistro|kitchen|chicken|pizza|bbq|food|beverage|brew|catering|menu|nutra|supplement/i],
+  ["construction-architecture-development", /construct|architect|renovat|remodel|contractor|builders?\b|roofing|plumb|electric(al|ian)|landscap|interior design/i],
+  ["beauty-salon-spa-wellness", /salon|\bspa\b|beauty|hair|nail|lash|brow|massage|wellness|aesthetic|skin ?care|barber/i],
+  ["pet-services", /\bdogs?\b|\bpets?\b|\bcats?\b|puppy|groom|kennel|veterinar|canine|rescue/i],
+  ["education-school-training", /school|education|academy|tutor|learning|college|university|kindergarten|montessori/i],
+  ["travel-tourism", /travel|\btours?\b|tourism|hotel|resort|lodge|vacation|guesthouse/i],
+  ["tattoo-creative-industry", /tattoo|artist|\bart\b|gallery|photograph|studio of|illustrat|design studio|florist|flower/i],
+  ["fitness-sports", /fitness|\bgym\b|boxing|yoga|pilates|martial|crossfit|personal train|sports?\b|swim/i],
+  ["e-commerce-online-store", /shop now|online store|e-?commerce|add to cart|free shipping|shopify|\bstore\b/i],
+  ["events-entertainment", /\bevents?\b|festival|theatre|theater|wedding|celebration|entertainment|concert/i],
+  ["automotive", /auto ?(repair|body|service)|automotive|car wash|mechanic|tires?\b|detailing/i],
+  ["professional-services-corporate", /accounting|\bcpa\b|account(ant|ing)|\blaw\b|lawyer|legal|consult|capital|finance|insurance|agency|media|marketing|corporate|solutions|logistics|manufactur|import|export/i],
+];
+
+function detectCategories(html: string) {
+  const title = decode(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
+  const desc = decode(
+    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1] ??
+    html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']*)["']/i)?.[1] ?? "",
+  );
+  const h1 = decode(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "");
+  const text = `${title} ${desc} ${h1}`;
+  const hits = CATEGORY_RULES.filter(([, re]) => re.test(text)).map(([slug]) => slug);
+  // Pet "training" is not Education; a dental/health clinic is not Beauty.
+  const out = hits.filter((slug) =>
+    !(slug === "education-school-training" && hits.includes("pet-services")) &&
+    !(slug === "beauty-salon-spa-wellness" && hits.includes("dental-healthcare") && !/salon|spa|hair|nail|beauty|wellness/i.test(title)));
+  return out.slice(0, 2);
+}
+
 // ---------- import one site ----------
 async function processOne() {
   const [job] = await sql`update portfolio_autosync set attempts = attempts + 1
@@ -299,6 +336,7 @@ async function processOne() {
     const title = siteTitle(html, job.group_key) + (label ? ` - ${label}` : "");
     const brand = detectBrand(html, label);
     const pages = navLinks(html, url);
+    const cats = detectCategories(html);
 
     // 2) desktop viewport, mobile full page, inner pages
     const [desk, mob] = await Promise.all([
@@ -320,7 +358,8 @@ async function processOne() {
     }
 
     const note = `Auto-imported ${new Date().toISOString().slice(0, 10)} from Cloudflare Worker "${job.worker_name}".\n` +
-      `公司判斷：${brand.why}${brand.sure ? "" : "\n⚠ 待確認：請在 Show on 勾對的網站"}`;
+      `公司判斷：${brand.why}${brand.sure ? "" : "\n⚠ 待確認：請在 Show on 勾對的網站"}\n` +
+      `分類：${cats.length ? cats.join(" + ") : "⚠ 判斷不出來，請手動選分類"}`;
 
     const contentId = await sql.begin(async (tx) => {
       let slug = job.worker_name as string;
@@ -338,6 +377,11 @@ async function processOne() {
           values (${CLIENT_ID}, ${ci.id}, ${innerUrls[i].url}, 'page_screenshot', ${innerUrls[i].label},
             ${`${title} — ${innerUrls[i].label}`}, ${i + 1}, ${s.w}, ${s.h})`;
       }
+      if (cats.length) {
+        await tx`insert into content_categories (content_id, category_id)
+          select ${ci.id}, id from categories where client_id=${CLIENT_ID} and category_type='portfolio'
+            and slug = any(${cats}::text[])`;
+      }
       const ms = imgSize(mob.image);
       await tx`insert into media_assets (client_id, content_id, file_url, file_type, caption, alt_text, sort_order, width_px, height_px)
         values (${CLIENT_ID}, ${ci.id}, ${mobUrl}, 'mobile_screenshot', 'Mobile', ${`${title} — mobile`}, 99,
@@ -346,7 +390,7 @@ async function processOne() {
         reason=${brand.sure ? null : "公司待確認"}, processed_at=now() where worker_name=${job.worker_name}`;
       return ci.id as string;
     });
-    return { processed: job.worker_name, title, showOn: brand.showOn, pages: innerUrls.length, contentId };
+    return { processed: job.worker_name, title, showOn: brand.showOn, categories: cats, pages: innerUrls.length, contentId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (e instanceof Limited) {
