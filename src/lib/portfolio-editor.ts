@@ -5,6 +5,7 @@ export const PORTFOLIO_WEBSITES = [
   { value: "sonykun", label: "SonyKun" },
   { value: "swiftlift", label: "SwiftLift" },
   { value: "swiftsite", label: "SwiftSite" },
+  { value: "shinya", label: "Shinya" },
 ] as const;
 
 export const DEFAULT_PORTFOLIO_SERVICES = [
